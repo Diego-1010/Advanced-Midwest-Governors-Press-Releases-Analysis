@@ -1,0 +1,513 @@
+---
+title: "Midwest Governors’ Rhetoric During the COVID-19 Pandemic Advance Analysis"
+author: "Diego Sanchez"
+format: pdf
+editor: visual
+---
+
+```{r}
+#| echo: false
+#| warning: false
+#| error: false
+#| message: false
+#| results: 'hide'
+
+library(reticulate)
+library(tinytex)
+#reticulate::py_install("openpyxl")
+#reticulate::py_install("sqlalchemy")
+#reticulate::py_install("pymysql")
+#reticulate::py_install("xgboost")
+#reticulate::py_install("lightgbm")
+#reticulate::py_install("torch")
+
+
+```
+# Original Analysis
+Link: https://lux.lawrence.edu/luhp/179/
+
+## Data  
+
+1: Data Integration**: Stacked 11 Midwest state datasets
+a: Exluded Wyoming and Missouri from this analysis
+b: Included Illinois, Indiana, Iowa, Kansas, Kentucky, Michigan, Minnesota, North Dakota, Ohio, South Dakota and Wisconsin 
+
+
+```{python}
+#| echo: false
+#| warning: false
+#| error: false
+#| message: false
+#| results: 'hide'
+import pandas as pd 
+import os
+
+
+os.chdir('C:/Users/giggs/Desktop/old capstone/Nearly finshed data')
+files = [
+    'Illinios Final data total.xlsx',
+    'Indiana Final Data1 1.xlsx',
+    'Iowa Data final copy.xlsx',
+    'Kansas Final data.xlsx',
+    'Kentucky final data.xlsx',
+    'Michigan Final Data.xlsx',
+    'Minnesota Final data.xlsx',
+    'North Dakota final data.xlsx',
+    'Ohio Final (1).xlsx',
+    'South Dakota Data.xlsx',
+    'Wisconsin Final.xlsx'
+]
+
+all_data = []
+for i, file in enumerate(files):
+    df = pd.read_excel(file, sheet_name='Sheet1')  
+    state_name = file.split()[0]  
+    df['state'] = state_name
+    all_data.append(df)
+    print(f"Loaded {file}: {df.shape}")
+
+# Combine into one DataFrame
+combined_df = pd.concat(all_data, ignore_index=True)
+
+
+```
+
+```{python}
+#| echo: false
+#| warning: false
+#| error: false
+#| message: false
+#| results: 'hide'
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+import xgboost as xgb
+import matplotlib.pyplot as plt
+
+combined_df = pd.concat(all_data, ignore_index=True)
+covid_19_midwestdata = combined_df.fillna(0)
+
+# Encode county
+covid_19_midwestdata['County'] = covid_19_midwestdata['County'].astype(str)
+le_county = LabelEncoder()
+covid_19_midwestdata['county_encoded'] = le_county.fit_transform(covid_19_midwestdata['County'])
+
+# Encode state
+le_state = LabelEncoder()
+covid_19_midwestdata['state_encoded'] = le_state.fit_transform(covid_19_midwestdata['state'])
+
+# Drop original text columns
+covid_19_midwestdata = covid_19_midwestdata.drop(['state', 'County', 'Dates'], axis=1)
+
+# dependent variable is movement during the COVID-19 pandemic
+target_col = 'Movment '  
+
+# Define features (everything except target)
+feature_cols = [col for col in covid_19_midwestdata.columns if col != target_col]
+
+X = covid_19_midwestdata[feature_cols]
+y = covid_19_midwestdata[target_col]
+
+non_numeric = X.select_dtypes(exclude=['number']).columns.tolist()
+if non_numeric:
+    print(f"\n⚠️ Warning: Non-numeric columns found: {non_numeric}")
+X = X.loc[:, ~X.columns.str.contains('^Unnamed')]
+
+# Force numeric only
+X = X.select_dtypes(include=['number'])
+# 80/20 training test split 
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+
+
+```
+# Random Forest
+
+```{python}
+#| echo: false
+#| warning: false
+#| error: false
+#| message: false
+#| results: 'hide'
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+
+rf_model = RandomForestRegressor(
+    n_estimators=100,       
+    max_depth=10, 
+    min_samples_split=5, 
+    min_samples_leaf=2,     
+    random_state=42,
+    n_jobs=-1,              
+    verbose=1     
+)
+rf_model.fit(X_train, y_train)
+
+# Make predictions
+rf_pred = rf_model.predict(X_test)
+
+
+#  metrics
+rf_rmse = mean_squared_error(y_test, rf_pred)
+rf_mae = mean_absolute_error(y_test, rf_pred)
+rf_r2 = r2_score(y_test, rf_pred)
+
+#most important features
+feature_importance = pd.DataFrame({
+    'feature': X_train.columns, 
+    'importance': rf_model.feature_importances_
+}).sort_values('importance', ascending=False)
+
+print("TOP 10 MOST IMPORTANT FEATURES:")
+print("="*60)
+for idx, row in feature_importance.head(10).iterrows():
+    print(f"{row['feature']:.<40} {row['importance']:.4f}")
+print("="*60)
+
+print(f"\n{'='*60}")
+print("RANDOM FOREST RESULTS")
+print(f"{'='*60}")
+print(f"RMSE (Root Mean Squared Error): {rf_rmse:.4f}")
+print(f"MAE (Mean Absolute Error):      {rf_mae:.4f}")
+print(f"R² Score:                        {rf_r2:.4f}")
+print(f"{'='*60}\n")
+
+
+```
+
+```{python}
+#| echo: false
+#| warning: false
+#| error: false
+#| message: false
+#| results: 'hide'
+
+import lightgbm as lgb
+import xgboost as xgb
+
+lgb_model = lgb.LGBMRegressor(
+    n_estimators=100,
+    learning_rate=0.1,
+    max_depth=10,
+    num_leaves=31,
+    min_child_samples=20,
+    subsample=0.8,
+    colsample_bytree=0.8,
+    random_state=42,
+    n_jobs=-1,
+    verbose=-1
+)
+
+# Train the model
+lgb_model.fit(X_train, y_train)
+
+lgb_pred = lgb_model.predict(X_test)
+
+
+# Calculate metrics
+lgb_rmse = mean_squared_error(y_test, lgb_pred)
+lgb_mae = mean_absolute_error(y_test, lgb_pred)
+lgb_r2 = r2_score(y_test, lgb_pred)
+
+
+# Feature Importance
+lgb_importance = pd.DataFrame({
+    'feature': X_train.columns,
+    'importance': lgb_model.feature_importances_
+}).sort_values('importance', ascending=False)
+
+```
+# LightGBM
+
+```{python}
+#| echo: false
+
+print(f"RMSE (Root Mean Squared Error): {lgb_rmse:.4f}")
+print(f"MAE (Mean Absolute Error):      {lgb_mae:.4f}")
+print(f"R² Score:                        {lgb_r2:.4f}")
+
+
+print("TOP 10 MOST IMPORTANT FEATURES (LightGBM):")
+print("="*60)
+for idx, row in lgb_importance.head(10).iterrows():
+    print(f"{row['feature']:.<40} {row['importance']:.4f}")
+print("="*60)
+
+```
+
+```{python}
+#| echo: false
+#| warning: false
+#| error: false
+#| message: false
+#| results: 'hide'
+xgb_model = xgb.XGBRegressor(
+    n_estimators=100,
+    learning_rate=0.1,
+    max_depth=10,
+    min_child_weight=1,
+    subsample=0.8,
+    colsample_bytree=0.8,
+    gamma=0,
+    random_state=42,
+    n_jobs=-1,
+    verbosity=0
+)
+
+# Train the model
+xgb_model.fit(X_train, y_train)
+
+# Make predictions
+xgb_pred = xgb_model.predict(X_test)
+
+
+# Calculate metrics
+xgb_rmse = mean_squared_error(y_test, xgb_pred)
+xgb_mae = mean_absolute_error(y_test, xgb_pred)
+xgb_r2 = r2_score(y_test, xgb_pred)
+
+xgb_importance = pd.DataFrame({
+    'feature': X_train.columns,
+    'importance': xgb_model.feature_importances_
+}).sort_values('importance', ascending=False)
+
+```
+# XGBoost
+
+```{python}
+#| echo: false
+print(f"RMSE (Root Mean Squared Error): {xgb_rmse:.4f}")
+print(f"MAE (Mean Absolute Error):      {xgb_mae:.4f}")
+print(f"R² Score:                        {xgb_r2:.4f}")
+
+print("TOP 10 MOST IMPORTANT FEATURES (XGBoost):")
+print("="*60)
+for idx, row in xgb_importance.head(10).iterrows():
+    print(f"{row['feature']:.<40} {row['importance']:.4f}")
+print("="*60)
+```
+### Result Comparsion
+```{python}
+#| echo: false
+
+results = pd.DataFrame({
+    'Model': ['Random Forest', 'LightGBM', 'XGBoost'],
+    'RMSE': [rf_rmse, lgb_rmse, xgb_rmse],
+    'MAE': [rf_mae, lgb_mae, xgb_mae],
+    'R²': [rf_r2, lgb_r2, xgb_r2]
+    })
+print("\n" + "="*60)
+print("MODEL COMPARISON - ALL THREE MODELS")
+print("="*60)
+print(results.to_string(index=False))
+print("="*60)
+
+```
+# Deep Learning
+
+```{python}
+#| echo: false
+#| warning: false
+#| error: false
+#| message: false
+#| results: 'hide'
+import torch
+import torch.nn as nn
+import torch.optim as optim
+from torch.utils.data import Dataset, DataLoader, TensorDataset
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+import time
+
+np.random.seed(42)
+if 'start_time' not in dir():
+    start_time = time.time()
+# Converting the data to tensors
+scaler = StandardScaler()
+X_train_scaled = scaler.fit_transform(X_train)
+X_test_scaled = scaler.transform(X_test)
+
+device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+X_train_tensor = torch.FloatTensor(X_train_scaled).to(device)
+y_train_tensor = torch.FloatTensor(y_train.values).reshape(-1, 1).to(device)
+X_test_tensor = torch.FloatTensor(X_test_scaled).to(device)
+
+train_dataset = TensorDataset(X_train_tensor, y_train_tensor)
+train_loader = DataLoader(train_dataset, batch_size=32, shuffle=True)
+# 4 layers due to the number of columns 
+class NeuralNetwork(nn.Module):
+    def __init__(self, input_size):
+        super(NeuralNetwork, self).__init__()
+        
+        self.layer1 = nn.Linear(input_size, 128)
+        self.bn1 = nn.BatchNorm1d(128)
+        self.dropout1 = nn.Dropout(0.3)
+        
+        self.layer2 = nn.Linear(128, 64)
+        self.bn2 = nn.BatchNorm1d(64)
+        self.dropout2 = nn.Dropout(0.3)
+        
+        self.layer3 = nn.Linear(64, 32)
+        self.bn3 = nn.BatchNorm1d(32)
+        self.dropout3 = nn.Dropout(0.2)
+        
+        self.layer4 = nn.Linear(32, 16)
+        self.dropout4 = nn.Dropout(0.2)
+        
+        self.output = nn.Linear(16, 1)
+        self.relu = nn.ReLU()
+    
+    def forward(self, x):
+        x = self.layer1(x)
+        x = self.bn1(x)
+        x = self.relu(x)
+        x = self.dropout1(x)
+        
+        x = self.layer2(x)
+        x = self.bn2(x)
+        x = self.relu(x)
+        x = self.dropout2(x)
+        
+        x = self.layer3(x)
+        x = self.bn3(x)
+        x = self.relu(x)
+        x = self.dropout3(x)
+        
+        x = self.layer4(x)
+        x = self.relu(x)
+        x = self.dropout4(x)
+        
+        x = self.output(x)
+        return x
+      
+      
+# Initialize model
+device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+input_size = X_train_tensor.shape[1]
+model = NeuralNetwork(input_size).to(device)
+
+print("\n" + "="*60)
+print("MODEL ARCHITECTURE")
+print("="*60)
+print(model)
+print("="*60)
+
+#GPU Check 
+device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+print(f"Using device: {device}")
+# Training Setup and 
+criterion = nn.MSELoss()
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+
+# Scheduler without verbose
+scheduler = optim.lr_scheduler.ReduceLROnPlateau(
+    optimizer, mode='min', factor=0.5, patience=10
+)
+
+#Trainning Loop 
+
+num_epochs = 200
+train_losses = []
+val_losses = []
+best_val_loss = float('inf')
+patience = 20
+patience_counter = 0
+
+for epoch in range(num_epochs):
+    model.train()
+    train_loss = 0.0
+    
+    for batch_X, batch_y in train_loader:
+        outputs = model(batch_X)
+        loss = criterion(outputs, batch_y)
+        
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        
+        train_loss += loss.item()
+    
+    train_loss = train_loss / len(train_loader)
+    train_losses.append(train_loss)
+    
+    model.eval()
+    with torch.no_grad():
+        val_outputs = model(X_train_tensor)
+        val_loss = criterion(val_outputs, y_train_tensor).item()
+        val_losses.append(val_loss)
+    
+    scheduler.step(val_loss)
+    
+    if (epoch + 1) % 20 == 0:
+        print(f"Epoch [{epoch+1}/{num_epochs}] - Train: {train_loss:.4f}, Val: {val_loss:.4f}")
+    
+    if val_loss < best_val_loss:
+        best_val_loss = val_loss
+        patience_counter = 0
+        best_model_state = model.state_dict()
+    else:
+        patience_counter += 1
+        
+    if patience_counter >= patience:
+        print(f"\nEarly stopping at epoch {epoch+1}")
+        model.load_state_dict(best_model_state)
+        break
+
+nn_time = time.time() - start_time
+print(f"\nTraining time: {nn_time:.2f}s")
+
+
+model.eval()
+with torch.no_grad():
+    nn_pred_tensor = model(X_test_tensor)
+    nn_pred = nn_pred_tensor.cpu().numpy().flatten()
+
+y_test_array = y_test.values
+
+mse = mean_squared_error(y_test_array, nn_pred)
+nn_rmse = np.sqrt(mse)
+nn_mae = mean_absolute_error(y_test_array, nn_pred)
+nn_r2 = r2_score(y_test_array, nn_pred)
+
+
+
+
+```
+
+
+```{python}
+#| echo: false
+#| warning: false
+#| error: false
+#| message: false
+#| results: 'hide'
+import time
+
+
+np.random.seed(42)
+
+
+
+
+```
+
+```{python}
+#| echo: false
+print(f"Deep Learning Results")
+
+print(f"RMSE: {nn_rmse:.4f}")
+print(f"MAE:  {nn_mae:.4f}")
+print(f"R²:   {nn_r2:.4f}")
+
+
+#print("\n✅ Model saved to 'pytorch_model.pth'")
+
+# Save results
+#results.to_csv('all_models_with_pytorch.csv', index=False)
+#print("✅ Results saved to 'all_models_with_pytorch.csv'")
+
+#print("\n🎉 PyTorch Deep Learning Analysis Complete!")
+```
